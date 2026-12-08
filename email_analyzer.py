@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import re
 from dataclasses import asdict, dataclass
-from typing import Iterable
 from urllib.parse import urlparse
 
 
@@ -87,8 +86,14 @@ def analyze_email(email_text: str) -> dict:
     for url in urls:
         host = _hostname(url)
         if not host:
+            findings.append(
+                Finding("Unverified link", f"Link destination could not be verified: {url}", 1)
+            )
             findings.append(Finding("Suspicious link", f"Could not parse URL: {url}", 3))
             continue
+        findings.append(
+            Finding("Unverified link", f"Verify this link before opening: {host}", 1)
+        )
         if host in SHORTENERS:
             findings.append(
                 Finding("Suspicious link", f"URL uses a link-shortening service: {host}", 3)
