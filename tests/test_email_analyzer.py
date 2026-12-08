@@ -42,11 +42,12 @@ class TestEmailAnalyzer(unittest.TestCase):
         result = analyze_email("Sign in: http://192.0.2.10/login")
         self.assertTrue(any("IP address" in f["detail"] for f in result["findings"]))
 
-    def test_regular_url_is_extracted(self):
-        self.assertEqual(
-            extract_urls("Visit https://example.com/help."),
-            ["https://example.com/help"],
-        )
+    def test_regular_url_is_extracted_and_marked_unverified(self):
+        message = "Visit https://example.com/help."
+        self.assertEqual(extract_urls(message), ["https://example.com/help"])
+        result = analyze_email(message)
+        self.assertEqual(result["risk_level"], "Medium")
+        self.assertTrue(any(f["category"] == "Unverified link" for f in result["findings"]))
 
     def test_score_is_capped(self):
         text = (
