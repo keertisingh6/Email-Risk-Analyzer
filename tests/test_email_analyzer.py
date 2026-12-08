@@ -1,63 +1,77 @@
 import unittest
+from pathlib import Path
 
-from email_analyzer import analyze_email, extract_urls
+from email_analyzer import (
+    analyze_csv,
+    analyze_email,
+    extract_urls,
+    is_brand_lookalike,
+    is_raw_ip,
+)
 
 
 class TestEmailAnalyzer(unittest.TestCase):
+    def test_urgency_is_flagged(self):
+        result = analyze_email("Account suspended", "Act immediately to restore access.")
+        self.assertTrue(any("Urgent" in item["reason"] for item in result["reasons"]))
+
+    def test_password_otp_and_bank_details_are_flagged(self):
+        result = analyze_email(
+            "Verification", "Send your password, OTP and bank details."
+        )
+        reasons = " ".join(item["reason"] for item in result["reasons"])
+        self.assertIn("Password request", reasons)
+        self.assertIn("OTP request", reasons)
+        self.assertIn("Bank or payment information request", reasons)
+        self.assertEqual(result["risk_label"], "High")
+
+    def test_shortened_link_is_flagged(self):
+        result = analyze_email("Verify", "Continue at https://bit.ly/check")
+        self.assertTrue(any("Shortened link" in item["reason"] for item in result["reasons"]))
+
+    def test_raw_ip_link_is_flagged(self):
+        self.assertTrue(is_raw_ip("192.0.2.1"))
+        result = analyze_email("Invoice", "Open http://192.0.2.1/file")
+        self.assertTrue(any("raw IP" in item["reason"] for item in result["reasons"]))
+
+    def test_brand_lookalike_is_flagged(self):
+        self.assertEqual(is_brand_lookalike("paypa1.com"), "paypal")
+        result = analyze_email("Payment", "Visit https://paypa1.com/login")
+        self.assertTrue(any("lookalike" in item["reason"] for item in result["reasons"]))
+
+    def test_attachment_is_flagged(self):
+        result = analyze_email("Document", "Please see the file.", "invoice.zip")
+        self.assertTrue(any("Attachment present" in item["reason"] for item in result["reasons"]))
+
+    def test_links_are_extracted_with_regex(self):
+        self.assertEqual(
+            extract_urls("Visit https://example.com/page and www.example.org."),
+            ["https://example.com/page", "www.example.org"],
+        )
+
     def test_empty_email_rejected(self):
         with self.assertRaises(ValueError):
-            analyze_email("  ")
+            analyze_email("", "")
 
-    def test_non_string_rejected(self):
-        with self.assertRaises(TypeError):
-            analyze_email(None)
+    def test_sample_dataset_has_ten_emails_and_five_each(self):
+        path = Path(__file__).resolve().parents[1] / "samples" / "sample_emails.csv"
+        results = analyze_csv(path)
+        self.assertEqual(len(results), 10)
+        self.assertEqual(sum(row["expected_label"] == "Low" for row in results), 5)
+        self.assertEqual(sum(row["expected_label"] == "High" for row in results), 5)
 
-    def test_safe_looking_message_has_no_findings(self):
-        result = analyze_email(
-            "Hello, our meeting is scheduled for Friday. Please review the attached agenda."
-        )
-        self.assertEqual(result["risk_level"], "Low")
-        self.assertEqual(result["risk_score"], 0)
-        self.assertEqual(result["findings"], [])
+    def test_every_high_result_has_at_least_two_reasons(self):
+        path = Path(__file__).resolve().parents[1] / "samples" / "sample_emails.csv"
+        results = analyze_csv(path)
+        for row in results:
+            if row["risk_label"] == "High":
+                self.assertGreaterEqual(len(row["reasons"]), 2)
 
-    def test_urgent_language_is_flagged(self):
-        result = analyze_email("Urgent: act now or your account will be blocked.")
-        self.assertTrue(any(f["category"] == "Urgency" for f in result["findings"]))
-        self.assertGreater(result["risk_score"], 0)
-
-    def test_password_and_otp_request_are_flagged(self):
-        result = analyze_email("Reply with your password and OTP verification code.")
-        categories = {f["category"] for f in result["findings"]}
-        self.assertIn("Sensitive information", categories)
-        self.assertEqual(result["risk_level"], "Critical")
-
-    def test_shortened_url_is_flagged(self):
-        result = analyze_email("Verify here: https://bit.ly/example")
-        self.assertTrue(
-            any("shortening service" in f["detail"] for f in result["findings"])
-        )
-        self.assertEqual(result["urls_found"], ["https://bit.ly/example"])
-
-    def test_ip_address_url_is_flagged(self):
-        result = analyze_email("Sign in: http://192.0.2.10/login")
-        self.assertTrue(any("IP address" in f["detail"] for f in result["findings"]))
-
-    def test_regular_url_is_extracted_and_marked_unverified(self):
-        message = "Visit https://example.com/help."
-        self.assertEqual(extract_urls(message), ["https://example.com/help"])
-        result = analyze_email(message)
-        self.assertEqual(result["risk_level"], "Medium")
-        self.assertTrue(any(f["category"] == "Unverified link" for f in result["findings"]))
-
-    def test_score_is_capped(self):
-        text = (
-            "Urgent act now. Your account will be blocked. "
-            "Send password, OTP, CVV, PIN and bank details. "
-            "https://bit.ly/a http://192.0.2.10"
-        )
-        result = analyze_email(text)
-        self.assertEqual(result["risk_score"], 10)
-        self.assertEqual(result["risk_level"], "Critical")
+    def test_safe_emails_are_not_all_flagged(self):
+        path = Path(__file__).resolve().parents[1] / "samples" / "sample_emails.csv"
+        results = analyze_csv(path)
+        safe = [row for row in results if row["expected_label"] == "Low"]
+        self.assertTrue(any(row["risk_label"] == "Low" for row in safe))
 
 
 if __name__ == "__main__":
