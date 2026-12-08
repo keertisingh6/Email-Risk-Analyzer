@@ -1,22 +1,23 @@
 # Email Risk Analyzer
 
-A Python command-line tool that checks email text for common phishing indicators and produces an explainable risk report.
+A Python rule-based program that checks fictional email samples for common phishing warning signs, assigns a Low, Medium, or High risk label, and explains the reasons.
 
 ## Features
 
-- Detects urgency and pressure language.
-- Flags requests for passwords, OTPs, verification codes, and financial details.
-- Extracts URLs, marks every destination as unverified, and adds stronger warnings for selected indicators such as known URL shorteners, IP-address hosts, and internationalized domain prefixes.
-- Calculates a capped risk score from 0 to 10 and reports a risk level.
-- Explains which rules triggered the result.
-- Includes automated unit tests and GitHub Actions CI.
+- Detects urgency and pressure words such as "immediately" and "account suspended".
+- Flags requests for passwords, OTPs, verification codes, and bank/payment details.
+- Detects attachments and asks the reader to verify them before opening.
+- Extracts HTTP(S) and www links using a regular expression.
+- Flags known URL shorteners, raw IP-address links, and simple brand lookalikes such as `paypa1.com`.
+- Processes all 10 fictional messages from a CSV file and compares predicted labels with expected labels.
+- Includes unit tests and a GitHub Actions workflow.
 
 ## Requirements
 
 - Python 3.10 or newer
-- No third-party Python packages required
+- No third-party packages required
 
-## Run
+## Run the analyzer
 
 Clone the repository:
 
@@ -25,44 +26,76 @@ git clone https://github.com/keertisingh6/Email-Risk-Analyzer.git
 cd Email-Risk-Analyzer
 ```
 
-Analyze a text file:
-
-```bash
-python email_analyzer.py sample_email.txt
-```
-
-Or paste email text into the terminal and finish input with Ctrl+Z then Enter on Windows, or Ctrl+D on macOS/Linux:
+Run the complete sample dataset:
 
 ```bash
 python email_analyzer.py
 ```
 
-## Example input
+Use a different CSV file if needed:
 
-```text
-URGENT: Your account will be blocked today.
-Reply with your password and OTP to avoid suspension.
-Verify here: https://bit.ly/example
+```bash
+python email_analyzer.py --csv samples/sample_emails.csv
 ```
 
-## Risk scoring
+## Detection rules and scoring
 
-The score adds points for configured indicators and is capped at 10.
-
-| Indicator | Points |
+| Warning sign | Points |
 |---|---:|
-| Urgency or pressure wording | 2 per matching rule |
-| Sensitive information request | 4 per matching rule |
-| Any detected URL (unverified by this tool) | 1 per link |\n| Selected suspicious URL indicator | 3 per URL indicator |
+| Urgent or pressure language | 2 |
+| Password request | 4 |
+| OTP or verification-code request | 4 |
+| Bank or payment information request | 4 |
+| Attachment present | 2 |
+| Any extracted link (unverified) | 1 |
+| Known shortened link | 3 additional |
+| Raw IP-address link | 3 additional |
+| Possible protected-brand lookalike | 4 additional |
 
-| Score | Risk level |
+The total score is capped at 10.
+
+| Score | Label |
 |---:|---|
-| 0 | Low |
-| 1–3 | Medium |
-| 4–6 | High |
-| 7–10 | Critical |
+| 0–1 | Low |
+| 2–4 | Medium |
+| 5–10 | High |
 
-The score is a simple heuristic, not a probability.
+These are simple rule-based weights, not probabilities. Multiple reasons can be reported for one email.
+
+## Sample dataset
+
+The file `samples/sample_emails.csv` contains 10 invented messages: five expected to be safe (Low) and five expected to be suspicious (High). No real inbox messages, names, addresses, or personal information are used.
+
+## Results
+
+Run `python email_analyzer.py` to reproduce the results below.
+
+| Email ID | Expected label | Analyzer label | Explanation |
+|---|---|---|---|
+| S01 | Low | Low | No configured warning signs |
+| S02 | Low | Low | No configured warning signs |
+| S03 | Low | Low | No configured warning signs |
+| S04 | Low | Low | No configured warning signs |
+| S05 | Low | Medium | Attachment is present; verify before opening |
+| S06 | High | High | Urgency + password request |
+| S07 | High | High | Urgency + OTP request + shortened link |
+| S08 | High | High | Bank details request + lookalike domain + link |
+| S09 | High | High | Urgency + raw IP link + attachment |
+| S10 | High | High | Urgency + login credentials + bank account request |
+
+### False alarm
+
+S05 is a deliberately safe workshop reminder, but it mentions an attached agenda. The analyzer labels it Medium because the program cannot inspect the file or know whether the sender is trusted. This is a false positive caused by treating every attachment as something that should be checked.
+
+The other four safe samples receive Low labels, so the analyzer does not flag every safe email.
+
+## Limitations
+
+- This is a rule-based educational project, not an AI or machine-learning model.
+- Brand lookalike detection uses a small list and basic digit substitutions; it will miss many impersonation techniques and may produce false positives.
+- A link is not automatically malicious because it is shortened, uses an IP address, or is unfamiliar.
+- The program does not open links, scan attachment contents, authenticate senders, or check live domain reputation.
+- A Low label does not prove that an email is safe. Verify unusual requests through a trusted channel and never share passwords or OTPs.
 
 ## Run tests
 
@@ -70,19 +103,13 @@ The score is a simple heuristic, not a probability.
 python -m unittest discover -s tests -v
 ```
 
-## Limitations and safe use
-
-- This is a rule-based educational project, not an AI or machine-learning model.
-- It analyzes pasted text or a local text file. It does not connect to an inbox or open links.
-- It does not authenticate the sender, inspect attachments, check domain reputation, or know which links are trusted for a particular sender. Every URL is therefore treated as unverified, not automatically malicious.
-- Legitimate emails can trigger rules, and new phishing messages may evade them.
-- A Low result does not mean an email is safe. Never share passwords, OTPs, PINs, or payment details by email. Verify requests through a known, trusted contact method.
-
 ## Project structure
 
 ```text
 Email-Risk-Analyzer/
 ├── email_analyzer.py
+├── samples/
+│   └── sample_emails.csv
 ├── tests/
 │   └── test_email_analyzer.py
 ├── .github/
@@ -91,7 +118,3 @@ Email-Risk-Analyzer/
 ├── .gitignore
 └── README.md
 ```
-
-## License
-
-This project is provided for educational use.
