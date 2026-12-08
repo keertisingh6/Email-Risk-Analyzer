@@ -1,0 +1,11 @@
+id,expected_label,subject,body,attachment
+S01,Low,Weekly project update,"Hello team, the weekly project update is ready. Please review the milestones at our next meeting.",none
+S02,Low,Class schedule,"The computer science lecture has moved to Room 204 on Thursday. Thank you.",none
+S03,Low,Library reminder,"This is a reminder that the library will close at 6 PM today. Please return borrowed books on time.",none
+S04,Low,Meeting notes,"Thank you for attending the meeting. The action items will be discussed in our next session.",none
+S05,Low,Workshop materials,"The workshop agenda is attached for your reference. We look forward to seeing you there.",workshop_agenda.pdf
+S06,High,Account suspension warning,"URGENT: Your account will be suspended immediately. Reply with your password to prevent closure.",none
+S07,High,Security verification required,"Your mailbox access expires today. Enter your OTP at https://bit.ly/verify-now to keep access.",none
+S08,High,Payment confirmation issue,"Your PayPal payment is on hold. Confirm your bank details at https://paypa1.com/confirm immediately.",none
+S09,High,Unpaid invoice,"Act now to avoid account suspension. Open http://198.51.100.24/invoice and download the attached file.",invoice_update.zip
+S10,High,Payroll account review,"Final warning: send your login credentials and bank account number today or your salary transfer will be blocked.",none
