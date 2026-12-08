@@ -1,189 +1,176 @@
-"""Rule-based email risk analyzer.
-
-This tool flags suspicious indicators for review. It is not a spam filter,
-does not verify sender identity, and cannot guarantee that an email is safe.
-"""
+"""Rule-based phishing indicator checker for sample email messages."""
 from __future__ import annotations
 
 import argparse
+import csv
 import re
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from urllib.parse import urlparse
 
 
-URGENCY_PATTERNS = {
-    "urgent language": re.compile(
-        r"\b(urgent|immediately|act now|action required|final warning|"
-        r"account (?:will be|is) (?:blocked|suspended)|expires? today)\b",
-        re.IGNORECASE,
-    ),
-    "threatening or pressure language": re.compile(
-        r"\b(avoid (?:closure|suspension)|within \d+ hours?|"
-        r"limited time|failure to respond)\b",
-        re.IGNORECASE,
-    ),
-}
+URGENCY_PATTERN = re.compile(
+    r"\b(urgent|immediately|act now|action required|final warning|"
+    r"account (?:will be|is) (?:blocked|suspended)|expires? today)\b",
+    re.IGNORECASE,
+)
 SENSITIVE_PATTERNS = {
-    "password request": re.compile(r"\b(password|passcode|login credentials)\b", re.I),
-    "OTP or verification-code request": re.compile(
-        r"\b(OTP|one[- ]time password|verification code|security code)\b", re.I
+    "Password request": re.compile(r"\b(password|passcode|login credentials)\b", re.I),
+    "OTP request": re.compile(r"\b(OTP|one[- ]time password|verification code|security code)\b", re.I),
+    "Bank or payment information request": re.compile(
+        r"\b(bank details|bank account|credit card|debit card|CVV|PIN|account number)\b", re.I
     ),
-    "financial information request": re.compile(
-        r"\b(bank details|credit card|debit card|CVV|PIN|account number)\b", re.I
-    ),
-}
-SHORTENERS = {
-    "bit.ly", "tinyurl.com", "t.co", "is.gd", "cutt.ly", "rb.gy", "rebrand.ly",
-    "shorturl.at", "ow.ly", "buff.ly",
 }
 URL_PATTERN = re.compile(r"https?://[^\s<>\"']+|www\.[^\s<>\"']+", re.I)
-EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")
+SHORTENERS = {
+    "bit.ly", "tinyurl.com", "t.co", "is.gd", "cutt.ly", "rb.gy",
+    "rebrand.ly", "shorturl.at", "ow.ly", "buff.ly",
+}
+# This intentionally small list demonstrates basic lookalike detection; it is not exhaustive.
+PROTECTED_BRANDS = {"paypal", "google", "microsoft", "apple", "amazon"}
+CONFUSABLES = str.maketrans({"1": "l", "0": "o"})
 
 
 @dataclass(frozen=True)
 class Finding:
-    category: str
-    detail: str
+    reason: str
     points: int
 
 
-def _clean_url(raw_url: str) -> str:
-    return raw_url.rstrip(".,;:!?)]}")
-
-
 def extract_urls(text: str) -> list[str]:
-    """Extract HTTP(S) and www-style URLs from text."""
-    return [_clean_url(match.group(0)) for match in URL_PATTERN.finditer(text)]
+    """Extract HTTP(S) and www links using a regular expression."""
+    return [
+        match.group(0).rstrip(".,;:!?)]}")
+        for match in URL_PATTERN.finditer(text)
+    ]
 
 
-def _hostname(url: str) -> str | None:
+def get_hostname(url: str) -> str | None:
     candidate = url if "://" in url else f"http://{url}"
     try:
-        host = urlparse(candidate).hostname
+        return urlparse(candidate).hostname.lower().rstrip(".") if urlparse(candidate).hostname else None
     except ValueError:
         return None
-    return host.lower().rstrip(".") if host else None
 
 
-def analyze_email(email_text: str) -> dict:
-    """Analyze text and return a score, risk level, and explainable findings."""
-    if not isinstance(email_text, str):
-        raise TypeError("Email content must be a string.")
-    if not email_text.strip():
-        raise ValueError("Email content cannot be empty.")
+def is_raw_ip(host: str) -> bool:
+    return bool(re.fullmatch(r"(?:\d{1,3}\.){3}\d{1,3}", host))
 
+
+def is_brand_lookalike(host: str) -> str | None:
+    """Detect simple digit-substitution lookalikes such as paypa1.com."""
+    labels = host.split(".")
+    for label in labels:
+        normalized = label.translate(CONFUSABLES)
+        if normalized in PROTECTED_BRANDS and normalized != label:
+            return normalized
+    return None
+
+
+def analyze_email(subject: str, body: str, attachment: str = "") -> dict:
+    if not all(isinstance(value, str) for value in (subject, body, attachment)):
+        raise TypeError("Subject, body, and attachment must be strings.")
+    if not (subject.strip() or body.strip()):
+        raise ValueError("Email subject and body cannot both be empty.")
+
+    text = f"{subject}\n{body}"
     findings: list[Finding] = []
 
-    for label, pattern in URGENCY_PATTERNS.items():
-        if pattern.search(email_text):
-            findings.append(Finding("Urgency", label, 2))
+    if URGENCY_PATTERN.search(text):
+        findings.append(Finding("Urgent or pressure language detected", 2))
 
-    for label, pattern in SENSITIVE_PATTERNS.items():
-        if pattern.search(email_text):
-            findings.append(Finding("Sensitive information", label, 4))
+    for reason, pattern in SENSITIVE_PATTERNS.items():
+        if pattern.search(text):
+            findings.append(Finding(reason, 4))
 
-    urls = extract_urls(email_text)
+    attachment_name = attachment.strip()
+    if attachment_name and attachment_name.lower() not in {"none", "no", "n/a"}:
+        findings.append(Finding(f"Attachment present ({attachment_name}); verify before opening", 2))
+
+    urls = extract_urls(text)
     for url in urls:
-        host = _hostname(url)
+        host = get_hostname(url)
         if not host:
-            findings.append(
-                Finding("Unverified link", f"Link destination could not be verified: {url}", 1)
-            )
-            findings.append(Finding("Suspicious link", f"Could not parse URL: {url}", 3))
+            findings.append(Finding(f"Could not parse link destination: {url}", 3))
             continue
-        findings.append(
-            Finding("Unverified link", f"Verify this link before opening: {host}", 1)
-        )
+        findings.append(Finding(f"Link requires sender/destination verification: {host}", 1))
         if host in SHORTENERS:
+            findings.append(Finding(f"Shortened link detected: {host}", 3))
+        if is_raw_ip(host):
+            findings.append(Finding(f"Link uses a raw IP address: {host}", 3))
+        lookalike = is_brand_lookalike(host)
+        if lookalike:
             findings.append(
-                Finding("Suspicious link", f"URL uses a link-shortening service: {host}", 3)
-            )
-        if host.startswith("xn--") or ".xn--" in host:
-            findings.append(
-                Finding("Suspicious link", f"URL contains an internationalized domain: {host}", 3)
-            )
-        if re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", host):
-            findings.append(
-                Finding("Suspicious link", f"URL uses an IP address instead of a domain: {host}", 3)
-            )
-        if "@" in urlparse(url if "://" in url else f"http://{url}").netloc:
-            findings.append(
-                Finding("Suspicious link", "URL contains an @ symbol in its authority section", 3)
+                Finding(f"Possible {lookalike} brand lookalike domain: {host}", 4)
             )
 
     score = min(sum(item.points for item in findings), 10)
-    if score == 0:
-        level = "Low"
-    elif score <= 3:
-        level = "Medium"
-    elif score <= 6:
-        level = "High"
+    if score <= 1:
+        label = "Low"
+    elif score <= 4:
+        label = "Medium"
     else:
-        level = "Critical"
+        label = "High"
 
     return {
         "risk_score": score,
-        "risk_level": level,
-        "findings": [asdict(item) for item in findings],
-        "urls_found": urls,
-        "disclaimer": (
-            "Heuristic result only. A low score does not prove an email is safe; "
-            "verify the sender through a trusted channel and do not share secrets."
-        ),
+        "risk_label": label,
+        "reasons": [asdict(item) for item in findings],
+        "links": urls,
     }
 
 
-def format_report(report: dict) -> str:
-    """Format an analysis result for terminal display."""
-    lines = [
-        "=" * 54,
-        "EMAIL RISK ANALYSIS",
-        "=" * 54,
-        f"Risk level : {report['risk_level']}",
-        f"Risk score : {report['risk_score']}/10",
-        "",
-        "Findings:",
-    ]
-    if report["findings"]:
-        lines.extend(
-            f"- [{item['category']}] {item['detail']} (+{item['points']})"
-            for item in report["findings"]
+def analyze_csv(csv_path: str | Path) -> list[dict]:
+    """Analyze all sample messages in a CSV file."""
+    results = []
+    with open(csv_path, "r", encoding="utf-8-sig", newline="") as file:
+        reader = csv.DictReader(file)
+        required = {"id", "expected_label", "subject", "body", "attachment"}
+        if not required.issubset(reader.fieldnames or set()):
+            raise ValueError(f"CSV must contain columns: {', '.join(sorted(required))}")
+        for row in reader:
+            report = analyze_email(row["subject"], row["body"], row["attachment"])
+            results.append({
+                "id": row["id"],
+                "expected_label": row["expected_label"],
+                **report,
+            })
+    return results
+
+
+def print_results(results: list[dict]) -> None:
+    print("\nEMAIL RISK ANALYSIS RESULTS")
+    print("-" * 76)
+    for item in results:
+        print(
+            f"{item['id']} | Expected: {item['expected_label']:<6} "
+            f"| Predicted: {item['risk_label']:<6} | Score: {item['risk_score']}/10"
         )
-    else:
-        lines.append("- No configured risk indicators detected.")
-    lines.extend(["", f"URLs found: {len(report['urls_found'])}"])
-    lines.extend(f"- {url}" for url in report["urls_found"])
-    lines.extend(["", f"Note: {report['disclaimer']}", "=" * 54])
-    return "\n".join(lines)
+        if item["reasons"]:
+            for reason in item["reasons"]:
+                print(f"    - {reason['reason']} (+{reason['points']})")
+        else:
+            print("    - No configured warning signs detected.")
+    print("-" * 76)
+    correct = sum(item["expected_label"] == item["risk_label"] for item in results)
+    print(f"Correct labels: {correct}/{len(results)}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Check pasted email text for common phishing indicators."
+        description="Analyze the 10 fictional sample emails in the CSV dataset."
     )
     parser.add_argument(
-        "email_file",
-        nargs="?",
-        help="Optional UTF-8 text file containing the email. Reads pasted input when omitted.",
+        "--csv",
+        default=str(Path(__file__).parent / "samples" / "sample_emails.csv"),
+        help="Path to the sample email CSV file.",
     )
     args = parser.parse_args()
-
-    if args.email_file:
-        try:
-            with open(args.email_file, "r", encoding="utf-8") as file:
-                content = file.read()
-        except OSError as exc:
-            parser.error(f"Could not read email file: {exc}")
-    else:
-        print("Paste the email content. Press Ctrl+Z then Enter (Windows) or Ctrl+D (macOS/Linux) when done:")
-        import sys
-        content = sys.stdin.read()
-
     try:
-        result = analyze_email(content)
-    except (TypeError, ValueError) as exc:
+        results = analyze_csv(args.csv)
+    except (OSError, ValueError, KeyError) as exc:
         parser.error(str(exc))
-    print(format_report(result))
+    print_results(results)
 
 
 if __name__ == "__main__":
